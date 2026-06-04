@@ -50,20 +50,22 @@
 #define IMAGE_H
 
 #include <cstdint>
+#include <cstdio>
 #include <typeinfo>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <tiffio.h>
-#include "src/funcs.h"
-#include "src/memory.h"
-#include "src/filename.h"
-#include "src/multidim_array.h"
-#include "src/transformations.h"
-#include "src/metadata_table.h"
-#include "src/fftw.h"
-#include "src/float16.h"
+#include <blosc2.h>
+#include "funcs.h"
+#include "memory.h"
+#include "filename.h"
+#include "multidim_array.h"
+#include "transformations.h"
+#include "metadata_table.h"
+#include "fftw.h"
+#include "float16.h"
 
 /// @defgroup Images Images
 //@{
@@ -108,13 +110,13 @@ extern "C" {
 		toff_t pos;
 	} TiffInMemory;
 
-	static tsize_t TiffInMemoryReadProc(thandle_t handle, tdata_t buf, tsize_t read_size)
+	static tmsize_t TiffInMemoryReadProc(thandle_t handle, void* buf, tmsize_t read_size)
 	{
 		TiffInMemory *tiff_handle = (TiffInMemory*)handle;
 #ifdef TIFF_DEBUG
 		std::cout << "TiffInMemoryReadProc: read_size = " << read_size << " cur_pos = " << tiff_handle->pos << " buf_size = " << tiff_handle->size << std::endl;
 #endif
-		if (tiff_handle->pos + read_size >= tiff_handle->size)
+		if (tiff_handle->pos + read_size > tiff_handle->size)
 			REPORT_ERROR("TiffInMemoryReadProc: seeking beyond the end of the buffer.");
 
 		memcpy(buf, tiff_handle->buf + tiff_handle->pos, read_size);
@@ -141,7 +143,7 @@ extern "C" {
 		switch (whence)
 		{
 			case SEEK_SET:
-				tiff_handle->pos = 0;
+				tiff_handle->pos = offset;
 				break;
 			case SEEK_CUR:
 				tiff_handle->pos += offset;
@@ -208,6 +210,7 @@ public:
 	FileName  ext_name; // Filename extension
 	bool	  exist;    // Shows if the file exists
 	bool	  isTiff;   // Shows if this is a TIFF file
+	bool 		isCompressed;
 
 	/** Empty constructor
 	 */
@@ -302,6 +305,12 @@ public:
 			fileName = fileName.addExtension(ext_name);
 		}
 
+		isCompressed = ext_name.contains("blzst");
+		if (isCompressed)
+		{
+			FileName temp = fileName.withoutExtension();
+			ext_name = temp.getFileFormat();
+		}
 		isTiff = ext_name.contains("tif");
 
 		// Open image file
@@ -310,8 +319,16 @@ public:
 			if (mode != WRITE_READONLY)
 				REPORT_ERROR((std::string)"TIFF is supported only for reading");
 
-			if ((ftiff = TIFFOpen(fileName.c_str(), "r")) == NULL)
-				REPORT_ERROR((std::string)"Image::openFile cannot open: " + name);
+			if (isCompressed)
+			{
+				if ((fimg = fopen(fileName.c_str(), "r")) == NULL)
+					REPORT_ERROR((std::string)"Image::openFile cannot open: " + name + " because of: " + (char)errno);
+			}
+			else
+			{
+				if ((ftiff = TIFFOpen(fileName.c_str(), "r")) == NULL)
+					REPORT_ERROR((std::string)"Image::openFile cannot open: " + name + " because of: " + (char)errno);
+			}
 		}
 		else
 		{
@@ -489,6 +506,7 @@ public:
 #include "src/rwMRC.h"
 #include "src/rwIMAGIC.h"
 #include "src/rwTIFF.h"
+#include "src/rwCompressed.h"
 
 	/** Is this file an image
 	 *
@@ -1427,6 +1445,8 @@ private:
 		if (ext_name.contains("spi") || ext_name.contains("xmp")  ||
 			ext_name.contains("stk") || ext_name.contains("vol"))
 			err = readSPIDER(select_img);
+		else if (hFile.isCompressed && hFile.isTiff)
+			err = readCompressedTIFF(select_img, readdata, mapData);
 		else if (ext_name.contains("bz2") || ext_name.contains("xz") || ext_name.contains("zst"))
 			REPORT_ERROR("BUG: compressed MRC movies should be handled by CompressedMRCReader, not by Image.");
 		else if (ext_name.contains("mrcs") || (is_2D && ext_name.contains("mrc")) || //mrc stack MUST go BEFORE plain MRC

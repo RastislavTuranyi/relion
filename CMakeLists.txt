@@ -548,6 +548,17 @@ if(JPEG_FOUND)
 	add_definitions(-DHAVE_JPEG)
 endif(JPEG_FOUND)
 
+# ----------------------------------------------------------------------------BLOSC--
+
+option(ENABLE_BLOSC_SUPPORT "Enables use of blosc compression" ON)
+if(ENABLE_BLOSC_SUPPORT)
+	find_package(Blosc2)
+	if(Blosc2_FOUND)
+		add_definitions(-DHAVE_BLOSC)
+		message(STATUS "Found Blosc2 library")
+	endif()
+endif()
+
 # -----------------------------------------------------------------PYTHON DEPENDENCIES--
 
 
